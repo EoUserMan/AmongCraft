@@ -1,0 +1,104 @@
+name: AmongCraft Server
+
+on:
+  workflow_dispatch:
+    inputs:
+      accept_minecraft_eula:
+        description: "Li e aceito a Minecraft EULA (https://www.minecraft.net/eula)"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    name: Start AmongCraft
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+
+    steps:
+      - name: Check EULA acceptance
+        env:
+          ACCEPT_EULA: ${{ inputs.accept_minecraft_eula }}
+        run: |
+          if [[ "$ACCEPT_EULA" != "true" ]]; then
+            echo "::error::Leia e aceite a Minecraft EULA antes de iniciar o servidor."
+            exit 1
+          fi
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Download Paper, Geyser and Floodgate
+        run: |
+          set -euo pipefail
+          mkdir -p server/plugins
+          cd server
+
+          PAPER_VERSION="$(curl -fsSL https://api.papermc.io/v2/projects/paper | jq -r '.versions[-1]')"
+          PAPER_BUILD="$(curl -fsSL "https://api.papermc.io/v2/projects/paper/versions/$PAPER_VERSION" | jq -r '.builds[-1]')"
+          curl -fL "https://api.papermc.io/v2/projects/paper/versions/$PAPER_VERSION/builds/$PAPER_BUILD/downloads/paper-$PAPER_VERSION-$PAPER_BUILD.jar" -o paper.jar
+
+          curl -fL https://download.geysermc.org/v2/projects/geyser/versions/latest/builds/latest/downloads/spigot -o plugins/Geyser-Spigot.jar
+          curl -fL https://download.geysermc.org/v2/projects/floodgate/versions/latest/builds/latest/downloads/spigot -o plugins/floodgate-spigot.jar
+
+          printf "eula=true\n" > eula.txt
+          cat > server.properties <<'PROPERTIES'
+          motd=AmongCraft - Java + Bedrock
+          server-port=25565
+          server-ip=
+          online-mode=true
+          gamemode=survival
+          difficulty=normal
+          max-players=20
+          view-distance=8
+          simulation-distance=6
+          level-name=world
+          enable-command-block=false
+          PROPERTIES
+
+          echo "Paper $PAPER_VERSION build $PAPER_BUILD downloaded."
+
+      - name: Generate plugin configuration
+        working-directory: server
+        run: |
+          set +e
+          timeout --signal=TERM --kill-after=20s 90s java -Xms1G -Xmx4G -jar paper.jar --nogui
+          code=$?
+          if [[ "$code" -ne 0 && "$code" -ne 124 && "$code" -ne 143 ]]; then
+            exit "$code"
+          fi
+          if [[ -f plugins/Geyser-Spigot/config.yml ]]; then
+            sed -i 's/auth-type: online/auth-type: floodgate/' plugins/Geyser-Spigot/config.yml
+          fi
+
+      - name: Run Minecraft server
+        working-directory: server
+        run: |
+          set +e
+          timeout --signal=TERM --kill-after=45s 5h35m java -Xms1G -Xmx4G -jar paper.jar --nogui
+          code=$?
+          if [[ "$code" -eq 124 || "$code" -eq 143 ]]; then
+            echo "A sessão terminou dentro do limite planejado."
+            exit 0
+          fi
+          exit "$code"
+
+      - name: Save world and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: amongcraft-world
+          path: |
+            server/world/
+            server/world_nether/
+            server/world_the_end/
+            server/server.properties
+            server/logs/
+          if-no-files-found: warn
+          retention-days: 7
