@@ -1,0 +1,2 @@
+# AmongCraft
+A Minecraft Server
