@@ -80,6 +80,23 @@ jobs:
             sed -i 's/auth-type: online/auth-type: floodgate/' plugins/Geyser-Spigot/config.yml
           fi
 
+      - name: Start Playit public tunnels
+        env:
+          PLAYIT_SECRET: ${{ secrets.PLAYIT_SECRET }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${PLAYIT_SECRET:-}" ]]; then
+            echo "::error::Adicione PLAYIT_SECRET em Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+          docker pull ghcr.io/playit-cloud/playit-agent:latest
+          docker run -d --name playit --restart unless-stopped --network host \\
+            -e SECRET_KEY="$PLAYIT_SECRET" \\
+            ghcr.io/playit-cloud/playit-agent:latest
+          unset PLAYIT_SECRET
+          sleep 5
+          docker logs --tail 30 playit
+
       - name: Run server and apply whitelist
         working-directory: server
         run: |
